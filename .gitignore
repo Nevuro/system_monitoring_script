@@ -1,0 +1,13 @@
+# Environment variables (contains secret tokens)
+.env
+
+# Generated log and status files
+log.txt
+status.txt
+log.txt.*
+
+# Python bytecode & cache
+__pycache__/
+*.py[cod]
+*.venv
+venv/
