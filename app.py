@@ -37,6 +37,19 @@ for name, val in [("CPU_THRESHOLD", CPU_THRESHOLD), ("RAM_THRESHOLD", RAM_THRESH
     if not 0 <= val <= 100:
         raise SystemExit(f"Invalid {name}={val}: threshold must be between 0 and 100")
 
+# Telegram credentials are required. Without them the monitor runs, collects
+# metrics and posts every report to /botNone/sendMessage, where it is lost.
+MISSING_TELEGRAM = [
+    name
+    for name, value in (("TELEGRAM_BOT_TOKEN", BOT_TOKEN), ("TELEGRAM_CHAT_ID", CHAT_ID))
+    if not value or not value.strip()
+]
+if MISSING_TELEGRAM:
+    raise SystemExit(
+        "Missing " + " and ".join(MISSING_TELEGRAM) + " in .env "
+        "(copy .env.example to .env and fill it in): there is nowhere to send reports without them."
+    )
+
 # ---------------------------------------------------------
 # LOGGER CONFIGURATION (With Rotation to prevent disk bloat)
 # ---------------------------------------------------------
@@ -56,10 +69,6 @@ console_handler.setLevel(logging.INFO)
 
 logger.addHandler(log_file_handler)
 logger.addHandler(console_handler)
-
-# Validate Environment Variables on Boot
-if not BOT_TOKEN or not CHAT_ID:
-    logger.error("Missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID in .env file!")
 
 # ---------------------------------------------------------
 # SAFE IMPORTS (psutil and GPUtil)
@@ -94,6 +103,29 @@ def get_http_session():
         )
         _http_session.mount("https://", HTTPAdapter(max_retries=retries))
     return _http_session
+
+# ---------------------------------------------------------
+# ALERT DECISION AND MESSAGE FORMAT
+# ---------------------------------------------------------
+def exceeds_threshold(value, threshold):
+    """True when a metric has reached or passed its alert threshold.
+
+    ">=" on purpose: a metric exactly at the configured threshold alerts, so a
+    monitor set to 85 does not stay quiet at 85.
+    """
+    return value >= threshold
+
+
+def format_percent(value):
+    """Format a metric for an alert, dropping a trailing .0 (85, not 85.0)."""
+    text = f"{float(value):.1f}"
+    return text[:-2] if text.endswith(".0") else text
+
+
+def format_threshold_alert(label, value):
+    """The alert line written to the log when a metric crosses its threshold."""
+    return f"HIGH {label} USAGE ALERT: {format_percent(value)}%"
+
 
 # ---------------------------------------------------------
 # HELPER FUNCTIONS
@@ -202,8 +234,8 @@ def get_android_ram():
             used_gb = total_gb - free_gb
             percent = (used_gb / total_gb) * 100 if total_gb > 0 else 0
             
-            if percent >= RAM_THRESHOLD:
-                logger.warning(f"HIGH RAM USAGE ALERT: {percent:.1f}%")
+            if exceeds_threshold(percent, RAM_THRESHOLD):
+                logger.warning(format_threshold_alert("RAM", percent))
             
             return f"{percent:.1f}% ({used_gb:.1f} GB / {total_gb:.1f} GB)"
     except Exception as e:
@@ -398,15 +430,15 @@ def generate_status_report(args):
 
     # --- Desktop PC Branch ---
     cpu_percent = psutil.cpu_percent(interval=0)  # Non-blocking, immediate return
-    if cpu_percent >= CPU_THRESHOLD:
-        logger.warning(f"HIGH CPU USAGE ALERT: {cpu_percent}%")
+    if exceeds_threshold(cpu_percent, CPU_THRESHOLD):
+        logger.warning(format_threshold_alert("CPU", cpu_percent))
 
     cpu_cores = psutil.cpu_count(logical=True)
     cpu_temp = get_cpu_temp()
 
     ram = psutil.virtual_memory()
-    if ram.percent >= RAM_THRESHOLD:
-        logger.warning(f"HIGH RAM USAGE ALERT: {ram.percent}%")
+    if exceeds_threshold(ram.percent, RAM_THRESHOLD):
+        logger.warning(format_threshold_alert("RAM", ram.percent))
 
     ram_usage = f"{ram.percent}% ({ram.used / (1024**3):.1f} GB / {ram.total / (1024**3):.1f} GB)"
 
@@ -418,8 +450,8 @@ def generate_status_report(args):
     try:
         disk_path = 'C:\\' if os_type == "Windows" else '/'
         disk = psutil.disk_usage(disk_path)
-        if disk.percent >= DISK_THRESHOLD:
-            logger.warning(f"HIGH DISK USAGE ALERT: {disk.percent}%")
+        if exceeds_threshold(disk.percent, DISK_THRESHOLD):
+            logger.warning(format_threshold_alert("DISK", disk.percent))
         disk_usage = f"{disk.percent}% ({disk.used / (1024**3):.1f} GB / {disk.total / (1024**3):.1f} GB)"
     except Exception as e:
         logger.warning(f"Failed to retrieve disk usage: {e}")

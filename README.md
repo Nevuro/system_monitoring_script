@@ -45,11 +45,15 @@ A cross-platform system monitoring script that collects PC/Android metrics and s
    cp .env.example .env
    ```
 
-2. Edit `.env` with your Telegram bot credentials:
+2. Fill in your Telegram bot credentials. `.env.example` ships them empty on
+   purpose, so a copied file that was never filled in cannot look configured:
    ```
-   TELEGRAM_BOT_TOKEN=your_bot_token_here
-   TELEGRAM_CHAT_ID=your_chat_id_here
+   TELEGRAM_BOT_TOKEN=123456:your-bot-token
+   TELEGRAM_CHAT_ID=123456789
    ```
+   The script exits at startup with a message naming the variable if either
+   value is missing or blank, rather than running and posting every report to
+   `https://api.telegram.org/botNone/sendMessage`.
 
 3. Optionally adjust thresholds (0-100 range):
    ```
@@ -97,17 +101,33 @@ Reports are sent to your Telegram chat with HTML formatting including:
 
 The report is also saved to `status.txt` locally, and logs are rotated in `log.txt`.
 
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+`tests/test_alerts.py` covers the parts that do not need a machine: the
+threshold comparison (including a metric exactly at the threshold, which
+alerts), the alert line format, the startup check for the Telegram settings,
+and threshold parsing from the environment.
+
 ## Project Structure
 
 ```
 pc_moniter/
-├── app.py              # Main monitoring script
-├── requirements.txt    # Python dependencies
-├── .env.example        # Environment variables template
-├── .env                # Your configuration (gitignored)
-├── log.txt             # Rotating logs (gitignored)
-├── status.txt          # Last status report (gitignored)
-└── README.md           # This file
+├── app.py               # Main monitoring script
+├── requirements.txt     # Python dependencies
+├── requirements-dev.txt # + pytest, for the tests
+├── conftest.py          # Puts the repo root on sys.path for pytest
+├── tests/
+│   └── test_alerts.py   # Threshold, message format, startup checks
+├── .env.example         # Environment variables template
+├── .env                 # Your configuration (gitignored)
+├── log.txt              # Rotating logs (gitignored)
+├── status.txt           # Last status report (gitignored)
+└── README.md            # This file
 ```
 
 ## Security
@@ -115,6 +135,7 @@ pc_moniter/
 - `.env` is listed in `.gitignore` and should never be committed
 - The Telegram bot token and chat ID are read from environment variables
 - Thresholds are validated to be within 0-100 range at startup
+- The script refuses to start when the token or chat id is missing
 
 ## License
 
